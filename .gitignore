@@ -1,0 +1,25 @@
+# 构建产物
+build/
+build-tests/
+build*/
+CMakeCache.txt
+CMakeFiles/
+
+# 发布包与运行目录（走 GitHub Releases，不入库）
+dist/
+*.zip
+
+# 飞牛官方 fnpack 二进制（第三方 CLI，不上传）
+fnpack.exe
+fnpack-*.exe
+
+# 编辑器与临时文件
+.vscode/
+.screenshots/
+*.user
+Thumbs.db
+desktop.ini
+
+# 测试报告与测试产物
+测试报告/
+markers/

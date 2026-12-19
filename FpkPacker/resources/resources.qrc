@@ -1,0 +1,27 @@
+<RCC>
+    <!-- prefix 必须为 "/"：SVG 物理路径是 icons/xxx.svg，
+         若写成 prefix="/icons" 会被拼成 :/icons/icons/xxx.svg，
+         而代码与 style.qss 取的是 :/icons/xxx.svg，全部图标将失效。 -->
+    <qresource prefix="/">
+        <file>icons/arrow-down.svg</file>
+        <file>icons/radio-off.svg</file>
+        <file>icons/radio-on.svg</file>
+        <file>icons/radio-disabled.svg</file>
+        <file>icons/check-off.svg</file>
+        <file>icons/check-on.svg</file>
+        <file>icons/folder.svg</file>
+        <file>icons/play.svg</file>
+        <file>icons/stop.svg</file>
+        <file>icons/refresh.svg</file>
+        <file>icons/checklist.svg</file>
+        <file>icons/download.svg</file>
+        <file>icons/shield.svg</file>
+        <file>icons/external.svg</file>
+        <file>icons/image.svg</file>
+        <file>icons/save.svg</file>
+        <file>icons/package.svg</file>
+    </qresource>
+    <qresource prefix="/style">
+        <file>style.qss</file>
+    </qresource>
+</RCC>
