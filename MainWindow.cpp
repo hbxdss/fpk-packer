@@ -733,6 +733,8 @@ void MainWindow::buildUi()
     auto* modeRow = new QHBoxLayout;
     m_debugMode = new QRadioButton(QStringLiteral("调试模式（build --nosign）"), modeBox);
     m_signMode = new QRadioButton(QStringLiteral("签名模式（可上架）"), modeBox);
+    m_debugMode->setObjectName(QStringLiteral("debugModeRadio"));
+    m_signMode->setObjectName(QStringLiteral("signModeRadio"));
     m_debugMode->setChecked(true);
     modeRow->addWidget(m_debugMode);
     modeRow->addWidget(m_signMode);
@@ -759,6 +761,8 @@ void MainWindow::buildUi()
     certModeRow->setSpacing(14);
     m_useImportedCert = new QRadioButton(QStringLiteral("使用已导入证书（推荐）"), m_signPanel);
     m_useCertFiles = new QRadioButton(QStringLiteral("显式指定 --key / --cert"), m_signPanel);
+    m_useImportedCert->setObjectName(QStringLiteral("useImportedCertRadio"));
+    m_useCertFiles->setObjectName(QStringLiteral("useCertFilesRadio"));
     m_useImportedCert->setChecked(true);
     certModeRow->addWidget(m_useImportedCert);
     certModeRow->addWidget(m_useCertFiles);
@@ -783,6 +787,7 @@ void MainWindow::buildUi()
     auto* keyRow = new QHBoxLayout;
     keyRow->addWidget(new QLabel(QStringLiteral("私钥 .key："), m_filesPanel));
     m_keyFile = new QLineEdit(m_filesPanel);
+    m_keyFile->setObjectName(QStringLiteral("keyFileEdit"));
     syncPathToolTip(m_keyFile);
     keyRow->addWidget(m_keyFile, 1);
     auto* keyBtn = new QPushButton(QStringLiteral("浏览…"), m_filesPanel);
@@ -793,6 +798,7 @@ void MainWindow::buildUi()
     auto* crtRow = new QHBoxLayout;
     crtRow->addWidget(new QLabel(QStringLiteral("证书 .crt："), m_filesPanel));
     m_certFile = new QLineEdit(m_filesPanel);
+    m_certFile->setObjectName(QStringLiteral("certFileEdit"));
     syncPathToolTip(m_certFile);
     crtRow->addWidget(m_certFile, 1);
     auto* crtBtn = new QPushButton(QStringLiteral("浏览…"), m_filesPanel);
@@ -893,6 +899,8 @@ void MainWindow::buildUi()
     auto* checkLayout = new QVBoxLayout(checkTab);
     m_summary = new QLabel(QStringLiteral("尚未预检"), checkTab);
     m_summary->setObjectName(QStringLiteral("summaryIdle"));
+    // 汇总句带上第一条阻断原因后可能很长：允许换行，避免右侧被容器裁掉
+    m_summary->setWordWrap(true);
     checkLayout->addWidget(m_summary);
     m_report = new QTextBrowser(checkTab);
     m_report->setObjectName(QStringLiteral("precheckReport"));
@@ -1282,11 +1290,23 @@ void MainWindow::appendLog(const QString& text)
     if (trimmed.isEmpty()) {
         return;
     }
+    // 防御海量输出：单次追加超过 500 行时只保留尾部 200 行并注明省略数量，
+    // 避免界面线程被超大文本块拖死（真实 fnpack 每次只输出几行，不会触发）
+    QString body = trimmed;
+    constexpr int kMaxLinesPerAppend = 500;
+    constexpr int kKeepTailLines = 200;
+    const QStringList lines = body.split(QLatin1Char('\n'));
+    if (lines.size() > kMaxLinesPerAppend) {
+        const int omitted = lines.size() - kKeepTailLines;
+        body = QStringLiteral("…已省略 %1 行…\n%2")
+                   .arg(omitted)
+                   .arg(lines.mid(omitted).join(QLatin1Char('\n')));
+    }
     // 仅当追加前已停在底部时才自动跟随；用户正在翻旧日志时不打断
     QScrollBar* bar = m_log->verticalScrollBar();
     const bool atBottom = bar->value() >= bar->maximum() - 2;
     m_log->appendPlainText(QStringLiteral("[%1] %2")
-                               .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")), trimmed));
+                               .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")), body));
     if (atBottom) {
         bar->setValue(bar->maximum());
     }
@@ -1407,7 +1427,8 @@ void MainWindow::refreshExistingProduct()
     QStringList broken;
     QStringList oldUntracked;     // 早于安装基线的旧产物
     QStringList newUntracked;     // 结构完整但未记录校验的新产物
-    QStringList unknownUntracked; // 超出探测上限，未完成完整性校验的产物
+    QStringList unknownTooLarge;  // 超过体积门槛，未做完整性校验的产物
+    QStringList unknownTimeout;   // 解压量/超时超限，未完成完整性校验的产物
     ProductMarkerState newestState = ProductMarkerState::Valid;
     FpkContainerState newestContainer = FpkContainerState::Broken;
     QString newestDetail;
@@ -1427,11 +1448,14 @@ void MainWindow::refreshExistingProduct()
         } else if (state == ProductMarkerState::Missing && container == FpkContainerState::Complete) {
             newUntracked << product.fileName();
         } else if (state == ProductMarkerState::Missing && container == FpkContainerState::Unknown) {
-            unknownUntracked << product.fileName();
-            // 区分原因：体积门槛挡下的与解压超限的分别说明，用户才知道不是包坏了
-            detail = product.size() > probeMaxFileSize()
-                ? QStringLiteral("文件超过 %1，未做完整性校验").arg(humanSize(probeMaxFileSize()))
-                : QStringLiteral("检查超时或解压量过大，未完成完整性校验");
+            // 区分原因：体积门槛挡下的与解压超限的分别说明并分别计数，用户才知道不是包坏了
+            if (product.size() > probeMaxFileSize()) {
+                detail = QStringLiteral("文件超过 %1，未做完整性校验").arg(humanSize(probeMaxFileSize()));
+                unknownTooLarge << product.fileName();
+            } else {
+                detail = QStringLiteral("检查超时或解压量过大，未完成完整性校验");
+                unknownTimeout << product.fileName();
+            }
         } else if (state == ProductMarkerState::Missing) {
             // 坏容器：有产物但 gzip 都解不出来（非 gzip / 已损坏 / 流被截断）
             detail = QStringLiteral("无法解析包内容：非 gzip 或已损坏");
@@ -1491,9 +1515,14 @@ void MainWindow::refreshExistingProduct()
         parts << QStringLiteral("%1 个产物结构完整但未记录校验信息（换机 / 清理过 LocalAppData）；不影响使用，重新打包即可获得校验")
                      .arg(newUntracked.size());
     }
-    if (!unknownUntracked.isEmpty()) {
-        parts << QStringLiteral("%1 个产物文件过大或检查超时，未完成完整性校验（不影响使用）")
-                     .arg(unknownUntracked.size());
+    if (!unknownTooLarge.isEmpty()) {
+        parts << QStringLiteral("%1 个产物文件超过 %2，未做完整性校验（不影响使用）")
+                     .arg(unknownTooLarge.size())
+                     .arg(humanSize(probeMaxFileSize()));
+    }
+    if (!unknownTimeout.isEmpty()) {
+        parts << QStringLiteral("%1 个产物检查超时或解压量过大，未完成完整性校验（不影响使用）")
+                     .arg(unknownTimeout.size());
     }
     m_productIntegrityWarning = parts.join(QStringLiteral("；"));
     if (!m_productIntegrityWarning.isEmpty()) {
@@ -1694,7 +1723,11 @@ CheckList MainWindow::checkFnpackState() const
             }
         }
         if (m_signMode->isChecked() && !m_manager->supportsKeyCert()) {
-            list << warnItem(QStringLiteral("当前 fnpack 不支持 --key / --cert，签名请改用 1.3.4"));
+            // 与“不支持 --nosign”同级：1.2.3 没有 --key/--cert，点下去必然 unknown flag，
+            // 不能一边给黄色警告一边放行打包，必须红色阻断
+            list << errItem(QStringLiteral(
+                "当前 fnpack 不支持 --key / --cert，直接打包必失败（unknown flag）："
+                "签名请改用 1.3.4"));
         }
         if (m_signMode->isChecked() && m_useImportedCert->isChecked()
             && !m_manager->supportsCertCommand()) {
@@ -1705,16 +1738,33 @@ CheckList MainWindow::checkFnpackState() const
     if (m_signMode->isChecked()) {
         const QString key = m_keyFile->text().trimmed();
         const QString crt = m_certFile->text().trimmed();
-        const bool filesReady = !key.isEmpty() && !crt.isEmpty()
-            && QFileInfo::exists(key) && QFileInfo::exists(crt);
+        const bool keyGiven = !key.isEmpty();
+        const bool crtGiven = !crt.isEmpty();
+        const bool keyOk = keyGiven && QFileInfo::exists(key);
+        const bool crtOk = crtGiven && QFileInfo::exists(crt);
+        const bool filesReady = keyOk && crtOk;
         // 选了"使用已导入证书"但实际没有导入成功的证书：直接阻断，否则点打包必然失败
         if (m_useImportedCert->isChecked() && !m_hasImportedCert && !filesReady) {
             list << errItem(QStringLiteral(
                 "已选择“使用已导入证书”，但尚未成功导入证书：请先点击“导入证书”，"
                 "或改选“指定私钥/证书文件”"));
-        } else if (!m_hasImportedCert && !filesReady) {
+        } else if (m_hasImportedCert && m_useImportedCert->isChecked()) {
+            list << okItem(QStringLiteral("将使用已导入的本地证书签名"));
+        } else if (!keyGiven && !crtGiven) {
             list << errItem(QStringLiteral("签名模式需要私钥和证书文件"));
-        } else if (!m_hasImportedCert && filesReady) {
+        } else if (!filesReady) {
+            // 只报具体缺哪个文件，不再叠一条“签名模式需要私钥和证书文件”的通用句，
+            // 否则同一根因会出现 3 条红、汇总条却只显示最泛的那条
+            if (keyGiven && !keyOk) {
+                list << errItem(QStringLiteral("私钥文件不存在：%1").arg(key));
+            }
+            if (crtGiven && !crtOk) {
+                list << errItem(QStringLiteral("证书文件不存在：%1").arg(crt));
+            }
+            if (!keyGiven || !crtGiven) {
+                list << errItem(QStringLiteral("签名模式需要私钥和证书文件"));
+            }
+        } else {
             const CertFileCheck check = checkCertFiles(key, crt);
             if (!check.ok) {
                 list << errItem(QStringLiteral("%1；签名打包会失败").arg(check.error));
@@ -1725,14 +1775,6 @@ CheckList MainWindow::checkFnpackState() const
             } else {
                 list << okItem(QStringLiteral("将使用显式 --key / --cert 文件签名"));
             }
-        } else if (m_hasImportedCert && m_useImportedCert->isChecked()) {
-            list << okItem(QStringLiteral("将使用已导入的本地证书签名"));
-        }
-        if (!key.isEmpty() && !QFileInfo::exists(key)) {
-            list << errItem(QStringLiteral("私钥文件不存在：%1").arg(key));
-        }
-        if (!crt.isEmpty() && !QFileInfo::exists(crt)) {
-            list << errItem(QStringLiteral("证书文件不存在：%1").arg(crt));
         }
     }
     return list;
@@ -2005,14 +2047,12 @@ void MainWindow::saveSettings()
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event)
 {
-    if (m_busy) {
-        return; // 打包参数已固定，中途不允许换项目
-    }
     if (!event->mimeData()->hasUrls()) {
         return;
     }
     for (const QUrl& url : event->mimeData()->urls()) {
-        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isDir()) {
+        if (url.isLocalFile()) {
+            // 打包中或拖入普通文件也接受拖入，由 dropEvent 给出明确提示，而不是静默无反应
             event->acceptProposedAction();
             return;
         }
@@ -2022,18 +2062,24 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* event)
 void MainWindow::dropEvent(QDropEvent* event)
 {
     if (m_busy) {
+        appendLog(QStringLiteral("打包进行中，暂不能切换项目（请等待完成或取消打包后再拖入）"));
         return; // 打包参数已固定，中途不允许换项目
     }
+    bool sawLocalFile = false;
     for (const QUrl& url : event->mimeData()->urls()) {
         if (!url.isLocalFile()) {
             continue;
         }
+        sawLocalFile = true;
         const QString path = url.toLocalFile();
         if (QFileInfo(path).isDir()) {
             loadProject(path);
             event->acceptProposedAction();
             return;
         }
+    }
+    if (sawLocalFile) {
+        appendLog(QStringLiteral("只能拖入 FPK 项目目录（当前拖入的是文件）：请拖入整个项目文件夹"));
     }
 }
 

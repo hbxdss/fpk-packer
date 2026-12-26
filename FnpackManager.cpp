@@ -307,24 +307,47 @@ void FnpackManager::drainOutput(QProcess* process, QString* sink)
     if (!process) {
         return;
     }
+    const bool batchForBuild = (sink == &m_buildLog);
+    const auto deliver = [this, sink, batchForBuild](const QString& text) {
+        if (sink) {
+            sink->append(text);
+            // 只保留尾部：findProduct / extractErrorLine 只关心最后几行，
+            // 海量输出时避免原始日志把内存无限撑大
+            constexpr int kMaxSinkChars = 256 * 1024;
+            if (sink->size() > kMaxSinkChars) {
+                sink->remove(0, sink->size() - kMaxSinkChars);
+            }
+        }
+        if (batchForBuild) {
+            // 构建日志按 100 ms 合并后再发给界面：海量输出时不再逐块追加、拖死界面线程
+            m_pendingBuildLog.append(text);
+            if (m_buildLogTimer && !m_buildLogTimer->isActive()) {
+                m_buildLogTimer->start();
+            }
+        } else {
+            emit logLine(text);
+        }
+    };
     // fnpack 是 Go 程序，1.2.3/1.3.4 输出均为 UTF-8；先按 UTF-8 解码，
     // 出现 U+FFFD 替换字符（说明不是合法 UTF-8）再回退系统本地编码，避免中文路径乱码
     const QByteArray out = process->readAllStandardOutput();
     if (!out.isEmpty()) {
-        const QString text = decodeOutput(out);
-        if (sink) {
-            sink->append(text);
-        }
-        emit logLine(text);
+        deliver(decodeOutput(out));
     }
     const QByteArray err = process->readAllStandardError();
     if (!err.isEmpty()) {
-        const QString text = decodeOutput(err);
-        if (sink) {
-            sink->append(text);
-        }
-        emit logLine(text);
+        deliver(decodeOutput(err));
     }
+}
+
+void FnpackManager::flushPendingBuildLog()
+{
+    if (m_pendingBuildLog.isEmpty()) {
+        return;
+    }
+    const QString text = m_pendingBuildLog;
+    m_pendingBuildLog.clear();
+    emit logLine(text);
 }
 
 void FnpackManager::probeVersion()
@@ -494,6 +517,14 @@ void FnpackManager::startBuild(const BuildOptions& options)
     if (m_buildBusy || m_path.isEmpty()) {
         return;
     }
+    // 能力兜底：预检已红色阻断旧版内核的签名组合，这里再挡一次，避免绕过预检直接发起必败的命令
+    if (!options.noSign && m_capsKnown && !m_supportsKeyCert) {
+        const QString message = QStringLiteral(
+            "打包失败：当前 fnpack 不支持 --key / --cert（签名打包必失败），请改用 1.3.4。");
+        emit logLine(message);
+        emit buildFinished(false, QString(), message);
+        return;
+    }
 
     QStringList args;
     args << QStringLiteral("build");
@@ -510,6 +541,13 @@ void FnpackManager::startBuild(const BuildOptions& options)
 
     m_buildProjectDir = options.projectDir;
     m_buildLog.clear();
+    m_pendingBuildLog.clear();
+    if (!m_buildLogTimer) {
+        m_buildLogTimer = new QTimer(this);
+        m_buildLogTimer->setSingleShot(true);
+        m_buildLogTimer->setInterval(100);
+        connect(m_buildLogTimer, &QTimer::timeout, this, [this]() { flushPendingBuildLog(); });
+    }
     m_cancelled = false;
     m_snapshot = scanFpkFiles(options.projectDir);
 
@@ -547,6 +585,8 @@ void FnpackManager::startBuild(const BuildOptions& options)
                 m_buildProc = nullptr;
                 drainOutput(proc, &m_buildLog);
                 proc->deleteLater();
+                // 先冲掉合并缓冲，保证结果消息之前日志已完整送达界面
+                flushPendingBuildLog();
 
                 emit busyChanged(false);
 

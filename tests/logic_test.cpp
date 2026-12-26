@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStringDecoder>
@@ -920,6 +921,12 @@ int main(int argc, char* argv[])
         check(bigLabel != nullptr
                   && bigLabel->styleSheet().contains(QStringLiteral("b45309")),
               QStringLiteral("超限产物用琥珀色而非红色"));
+        const QString oversizeReport =
+            window.findChild<QTextBrowser*>(QStringLiteral("precheckReport"))->toPlainText();
+        check(oversizeReport.contains(QStringLiteral("检查超时或解压量过大")),
+              QStringLiteral("预检汇总写明超时/解压量超限原因"));
+        check(!oversizeReport.contains(QStringLiteral("文件过大或检查超时")),
+              QStringLiteral("预检不再使用笼统的超限措辞"));
     }
 
     // 文件体积预检：超过读取阈值时连开头都不读，直接判"未完成完整性校验"
@@ -950,6 +957,10 @@ int main(int argc, char* argv[])
                   && hugeLabel->text().contains(QStringLiteral("未做完整性校验"))
                   && !hugeLabel->text().contains(QStringLiteral("疑似不完整")),
               QStringLiteral("超过体积阈值时不读文件直接判未做校验"));
+        const QString hugeReport =
+            window.findChild<QTextBrowser*>(QStringLiteral("precheckReport"))->toPlainText();
+        check(hugeReport.contains(QStringLiteral("个产物文件超过")),
+              QStringLiteral("体积门槛的预检汇总单独说明超过体积"));
     }
 
     // 真实 fnpack 产物回归：设 FPK_REAL_SAMPLE 指向真实 .fpk 后运行（默认跳过，不计项）。
@@ -1073,6 +1084,59 @@ int main(int argc, char* argv[])
                   QStringLiteral("状态栏回显兼容旧版的真实命令"));
         }
         window.grab().save(QCoreApplication::applicationDirPath() + "/screenshots/mainwindow_legacy_block.png");
+    }
+
+    // 模拟 1.2.3 + 签名模式：不支持 --key/--cert 必须红色阻断并禁用打包（与 --nosign 同级）
+    {
+        QSettings().clear();
+        QSettings().sync();
+        MainWindow window;
+        window.openProject(project);
+        QApplication::processEvents();
+        auto* signRadio = window.findChild<QRadioButton*>(QStringLiteral("signModeRadio"));
+        check(signRadio != nullptr, QStringLiteral("签名模式单选框存在"));
+        if (signRadio) {
+            signRadio->setChecked(true);
+            QElapsedTimer timer;
+            timer.start();
+            while (timer.elapsed() < 10000) {
+                QApplication::processEvents(QEventLoop::AllEvents, 50);
+                if (window.findChild<QTextBrowser*>(QStringLiteral("precheckReport"))
+                        ->toPlainText().contains(QStringLiteral("不支持 --key"))) {
+                    break;
+                }
+            }
+            const QString signReport =
+                window.findChild<QTextBrowser*>(QStringLiteral("precheckReport"))->toPlainText();
+            check(signReport.contains(QStringLiteral("不支持 --key")),
+                  QStringLiteral("1.2.3 签名模式预检给出阻断提示"));
+            check(signReport.contains(QStringLiteral("[阻断]")),
+                  QStringLiteral("1.2.3 签名模式阻断级别为红色"));
+            check(!window.findChild<QPushButton*>(QStringLiteral("buildButton"))->isEnabled(),
+                  QStringLiteral("1.2.3 签名模式打包按钮禁用"));
+
+            // 显式指定不存在的 key/crt：只报两条具体项，不再叠通用句
+            auto* filesRadio = window.findChild<QRadioButton*>(QStringLiteral("useCertFilesRadio"));
+            auto* keyEdit = window.findChild<QLineEdit*>(QStringLiteral("keyFileEdit"));
+            auto* crtEdit = window.findChild<QLineEdit*>(QStringLiteral("certFileEdit"));
+            check(filesRadio != nullptr && keyEdit != nullptr && crtEdit != nullptr,
+                  QStringLiteral("显式指定 key/crt 控件存在"));
+            if (filesRadio && keyEdit && crtEdit) {
+                filesRadio->setChecked(true);
+                keyEdit->setText(root + "/nope/missing.key");
+                crtEdit->setText(root + "/nope/missing.crt");
+                QApplication::processEvents();
+                window.findChild<QPushButton*>(QStringLiteral("precheckButton"))->click();
+                QApplication::processEvents();
+                const QString missingReport =
+                    window.findChild<QTextBrowser*>(QStringLiteral("precheckReport"))->toPlainText();
+                check(missingReport.contains(QStringLiteral("私钥文件不存在"))
+                          && missingReport.contains(QStringLiteral("证书文件不存在")),
+                      QStringLiteral("缺失的私钥/证书分别给出具体原因"));
+                check(!missingReport.contains(QStringLiteral("签名模式需要私钥和证书文件")),
+                      QStringLiteral("已给出具体原因时不再叠通用句"));
+            }
+        }
     }
 
     if (realFnpackMoved) {

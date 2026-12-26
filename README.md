@@ -58,9 +58,9 @@ cmake --build build
 scripts\build_tests.bat
 ```
 
-offscreen 平台运行，用模拟 `fnpack.exe` 的测试替身验证外壳判定，不产生真实 FPK 包。当前结果：**139 项全部通过**。
+offscreen 平台运行，用模拟 `fnpack.exe` 的测试替身验证外壳判定，不产生真实 FPK 包。当前结果：**149 项全部通过**。
 
-另设真实产物回归：设环境变量 `FPK_REAL_SAMPLE` 指向真实 fnpack 打出的 `.fpk` 再运行自检，额外校验真实样包为 gzip 容器且不误报（实测 139 + 3 = 142 项全部通过）。
+另设真实产物回归：设环境变量 `FPK_REAL_SAMPLE` 指向真实 fnpack 打出的 `.fpk` 再运行自检，额外校验真实样包为 gzip 容器且不误报（实测 149 + 3 = 152 项全部通过）。
 
 ## 已知边界
 

@@ -12,6 +12,7 @@
 class QProcess;
 class QNetworkAccessManager;
 class QNetworkReply;
+class QTimer;
 
 struct BuildOptions {
     QString projectDir;
@@ -86,6 +87,7 @@ signals:
 
 private:
     void drainOutput(QProcess* process, QString* sink);
+    void flushPendingBuildLog();
     void releaseBuildJob();
     QString findProduct(const QString& projectDir, const QString& output) const;
     static QHash<QString, FpkFileInfo> scanFpkFiles(const QString& root);
@@ -117,6 +119,8 @@ private:
     QString m_lastCommandLine;
     QString m_buildProjectDir;
     QString m_buildLog;
+    QString m_pendingBuildLog;   // 待合并刷新的构建日志（每 100 ms 批量发给界面）
+    QTimer* m_buildLogTimer = nullptr;
     QHash<QString, FpkFileInfo> m_snapshot;
 
     QProcess* m_certProc = nullptr;
